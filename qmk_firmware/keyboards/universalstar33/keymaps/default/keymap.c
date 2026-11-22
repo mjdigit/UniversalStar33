@@ -36,7 +36,7 @@ const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
     //    ---------------|---------------|---------------|---------------|---------------|                                      ---------------|---------------|---------------|---------------|---------------|
     KC_1                , KC_2          , KC_3          , KC_4          , KC_5                                                , KC_6          , KC_7          , KC_8          , KC_9          , KC_0          ,
     //    ---------------|---------------|---------------|---------------|---------------|---------------|---------------|---------------|---------------|---------------|---------------|---------------|---------------|
-    KC_LCTL             , KC_LSFT       , KC_LALT       , KC_NO         , KC_TRNS       , KC_TRNS       , KC_TRNS       , MS_BTN3       , KC_GRV        , KC_QUOT       , RALT_T(KC_LBRC), RSFT_T(KC_RBRC), RCTL_T(KC_BSLS)
+    KC_LCTL             , KC_LSFT       , KC_LALT       , KC_NO         , KC_TRNS       , KC_TRNS       , KC_TRNS       , MS_BTN3       , LT(2, KC_GRV) , KC_QUOT       , RALT_T(KC_LBRC), RSFT_T(KC_RBRC), RCTL_T(KC_BSLS)
   ),
   [_UPPER0] = LAYOUT(
     //    ---------------|---------------|---------------|---------------|---------------|                                      ---------------|---------------|---------------|---------------|---------------|
@@ -44,7 +44,7 @@ const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
     //    ---------------|---------------|---------------|---------------|---------------|                                      ---------------|---------------|---------------|---------------|---------------|
     KC_F16              , KC_F17        , KC_F18        , DRGSCRL       , KC_END                                               , KC_LEFT       , KC_DOWN       , KC_UP         , KC_RGHT       , KC_BSPC       ,
     //    ---------------|---------------|---------------|---------------|---------------|---------------|---------------|---------------|---------------|---------------|---------------|---------------|---------------|
-    KC_LCTL             , KC_LSFT       , KC_LALT       , CPIMNS        , KC_TRNS       , LALT(KC_GRAVE), KC_NO          , KC_NO          , KC_TRNS       , KC_PGDN       , KC_DEL        , KC_APP        , KC_INS
+    KC_LCTL             , KC_LSFT       , KC_LALT       , CPIMNS        , MO(1)         , LALT(KC_GRAVE), KC_NO          , KC_NO          , KC_TRNS       , KC_PGDN       , KC_DEL        , KC_APP        , KC_INS
   ),
   [_SPEC0] = LAYOUT(
     //    ---------------|---------------|---------------|---------------|---------------|                                      ---------------|---------------|---------------|---------------|---------------|
@@ -121,15 +121,15 @@ void keyboard_post_init_user(void) {
 #ifndef VIAL_ENABLE
 uint16_t get_tapping_term(uint16_t keycode, keyrecord_t *record) {
   switch (keycode) {
-    case RCTL_T(KC_SLSH):
-    case RSFT_T(KC_DOT):
-    case RSFT_T(KC_RBRC):
-    case RCTL_T(KC_BSLS):
-    case LSFT_T(KC_X):
-    case LCTL_T(KC_Z):
-    case LSFT_T(KC_LEFT):
-    case LCTL_T(KC_BSPC):
-      return TAPPING_TERM + 100;
+    // case RCTL_T(KC_SLSH):
+    // case RSFT_T(KC_DOT):
+    // case RSFT_T(KC_RBRC):
+    // case RCTL_T(KC_BSLS):
+    // case LSFT_T(KC_X):
+    // case LCTL_T(KC_Z):
+    // case LSFT_T(KC_LEFT):
+    // case LCTL_T(KC_BSPC):
+    //   return TAPPING_TERM + 100;
     default:
       return TAPPING_TERM;
   }
