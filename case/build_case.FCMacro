@@ -1,0 +1,211 @@
+"""Generate the UniversalStar33 case. Run in FreeCAD with this file in case/."""
+
+from math import atan2, degrees, hypot, sqrt
+from pathlib import Path
+import os
+
+import FreeCAD as App
+import Part
+import Mesh
+import MeshPart
+
+
+OUTPUT = Path(os.environ.get("UNIVERSALSTAR33_CASE_DIR") or Path(__file__).resolve().parent)
+WIDTH, DEPTH = 262.0, 58.7
+BOARD_THICKNESS = 1.6
+EDGE_CLEARANCE = 0.55
+WALL, FLOOR = 2.2, 2.2
+RIB_WIDTH, RIB_TOP = 2.2, 3.35
+SUPPORT_Z = 8.5
+CLAMP_THICKNESS = 2.0
+CLAMP_WIDTH = 4.9
+NUT_ACROSS_FLATS = 4.35  # cavity for a nominal 4 mm AF M2 hex nut
+NUT_DEPTH = 2.1
+FLOAT_X = 0.60
+USB_X = 160.33 - 17.5
+CORNER_HOLES = (2.5, WIDTH - 2.5)
+HOLE_ROWS = (2.5, DEPTH - 2.5)
+V = App.Vector
+
+
+def box(x0, x1, y0, y1, z0, z1):
+    return Part.makeBox(x1 - x0, y1 - y0, z1 - z0, V(x0, y0, z0))
+
+
+def rounded_prism(x0, x1, y0, y1, z0, z1, radius):
+    solid = box(x0, x1, y0, y1, z0, z1)
+    vertical_edges = [
+        edge for edge in solid.Edges
+        if abs(edge.Vertexes[0].Point.z - edge.Vertexes[-1].Point.z) > 0.01
+    ]
+    return solid.makeFillet(radius, vertical_edges)
+
+
+def cylinder(x, y, radius, z0, z1):
+    return Part.makeCylinder(radius, z1 - z0, V(x, y, z0))
+
+
+def floor_rib(start, end):
+    x, y = start
+    dx, dy = end[0] - x, end[1] - y
+    rib = box(0, hypot(dx, dy), -RIB_WIDTH / 2, RIB_WIDTH / 2, FLOOR - 0.2, RIB_TOP)
+    rib.rotate(V(0, 0, 0), V(0, 0, 1), degrees(atan2(dy, dx)))
+    rib.translate(V(x, y, 0))
+    return rib
+
+
+def hex_pocket(x, y, travel):
+    radius = NUT_ACROSS_FLATS / sqrt(3)
+    half_flat = NUT_ACROSS_FLATS / 2
+    # Flats parallel to X allow the nut to slide without free rotation.
+    offsets = [
+        (radius + travel, 0), (radius / 2 + travel, half_flat),
+        (-radius / 2 - travel, half_flat), (-radius - travel, 0),
+        (-radius / 2 - travel, -half_flat), (radius / 2 + travel, -half_flat),
+    ]
+    points = [V(x + dx, y + dy, -0.2) for dx, dy in offsets]
+    return Part.Face(Part.makePolygon(points + points[:1])).extrude(V(0, 0, NUT_DEPTH + 0.2))
+
+
+def clearance_hole(x, y, travel, z0, z1):
+    radius = 1.25
+    if travel == 0:
+        return cylinder(x, y, radius, z0, z1)
+    return box(x - travel, x + travel, y - radius, y + radius, z0, z1).fuse([
+        cylinder(x - travel, y, radius, z0, z1),
+        cylinder(x + travel, y, radius, z0, z1),
+    ])
+
+
+def feature(document, name, label, shape):
+    obj = document.addObject("Part::Feature", name)
+    obj.Label = label
+    obj.Shape = shape
+    return obj
+
+
+def cut_feature(document, name, label, base, tool):
+    obj = document.addObject("Part::Cut", name)
+    obj.Label = label
+    obj.Base, obj.Tool = base, tool
+    obj.Refine = True
+    return obj
+
+
+def export_part(obj, stem):
+    shape = obj.Shape
+    assert shape.isValid() and len(shape.Solids) == 1 and shape.Volume > 0, stem
+    step_path = OUTPUT / (stem + ".step")
+    stl_path = OUTPUT / (stem + ".stl")
+    shape.exportStep(str(step_path))
+    mesh = MeshPart.meshFromShape(Shape=shape, LinearDeflection=0.05,
+                                  AngularDeflection=0.15, Relative=False)
+    assert mesh.isSolid(), stem + " mesh is open"
+    mesh.write(str(stl_path))
+    reopened = Part.read(str(step_path))
+    assert reopened.isValid() and len(reopened.Solids) == 1
+    assert abs(reopened.Volume - shape.Volume) < 0.02
+    assert Mesh.Mesh(str(stl_path)).isSolid()
+    print(stem, round(shape.Volume, 2), "mm^3", mesh.CountFacets, "facets")
+
+
+def build():
+    doc = App.newDocument("UniversalStar33_Case")
+    top_z = SUPPORT_Z + BOARD_THICKNESS
+    outside = EDGE_CLEARANCE + WALL
+    shell_blank = rounded_prism(-outside, WIDTH + outside, -outside, DEPTH + outside,
+                                0, top_z, 4.0)
+    cavity_shape = rounded_prism(-EDGE_CLEARANCE, WIDTH + EDGE_CLEARANCE,
+                                 -EDGE_CLEARANCE, DEPTH + EDGE_CLEARANCE,
+                                 FLOOR, top_z + 1, 2.0)
+    blank = feature(doc, "OuterShell", "Tray outside", shell_blank)
+    cavity = feature(doc, "Interior", "Tray interior", cavity_shape)
+    shell = cut_feature(doc, "Shell", "Hollow tray", blank, cavity)
+
+    # End rails overlap the outer wall, remaining outboard of the 252 mm PCB.
+    supports = [
+        rounded_prism(-1.45, 4.65, -0.95, DEPTH + 0.95, FLOOR - 0.25, SUPPORT_Z, 1.25),
+        rounded_prism(WIDTH - 4.65, WIDTH + 1.45, -0.95, DEPTH + 0.95,
+                      FLOOR - 0.25, SUPPORT_Z, 1.25),
+    ]
+    # Continuous ribs tie the long walls to both end supports. The inset
+    # rear rib also crosses below the USB notch.
+    long_ribs = [
+        box(3.5, WIDTH - 3.5, -0.85, 1.65, FLOOR - 0.2, RIB_TOP),
+        box(3.5, WIDTH - 3.5, DEPTH - 1.65, DEPTH + 0.85, FLOOR - 0.2, RIB_TOP),
+    ]
+    # Two X bays per side. Mirror the bays across the tray centerline and
+    # leave the center clear for USB and button access.
+    left_bays = [(7, 58), (58, 109)]
+    right_bays = [(WIDTH - x1, WIDTH - x0) for x0, x1 in reversed(left_bays)]
+    front, rear = 0.8, DEPTH - 0.8
+    diagonal_ribs = []
+    for x0, x1 in left_bays + right_bays:
+        diagonal_ribs.append(floor_rib((x0, front), (x1, rear)))
+        diagonal_ribs.append(floor_rib((x0, rear), (x1, front)))
+    braces = supports + long_ribs + diagonal_ribs
+    reinforcement = feature(doc, "Reinforcements", "End supports and longitudinal / diagonal ribs",
+                            braces[0].fuse(braces[1:]).removeSplitter())
+    reinforced = doc.addObject("Part::MultiFuse", "ReinforcedShell")
+    reinforced.Label = "Tray before holes"
+    reinforced.Shapes = [shell, reinforcement]
+    reinforced.Refine = True
+    doc.recompute()
+
+    # USB cable relief opens at the rear lip. Button access copies the
+    # existing KiCad bottom-plate cutouts, with 0.25 mm added per side.
+    cuts = [rounded_prism(USB_X - 7.5, USB_X + 7.5, DEPTH - 1.4, DEPTH + outside + 1,
+                           3.35, top_z + 1, 0.6)]
+    for x0, x1 in ((154.03005, 157.53005), (163.12995, 166.62995)):
+        cuts.append(rounded_prism(x0 - 17.5 - 0.25, x1 - 17.5 + 0.25,
+                                  82.3 - 42.584897 - 0.25, 82.3 - 38.084897 + 0.25,
+                                  -0.2, FLOOR + 0.5, 0.65))
+    access_clearance = min(rib.distToShape(opening)[0] for rib in diagonal_ribs for opening in cuts)
+    assert access_clearance > 0.5
+    print(f"Diagonal ribs to access cutouts: {access_clearance:.2f} mm minimum")
+    for x in CORNER_HOLES:
+        for y in HOLE_ROWS:
+            cuts.append(hex_pocket(x, y, FLOAT_X).fuse(
+                clearance_hole(x, y, FLOAT_X, NUT_DEPTH - 0.1, SUPPORT_Z + 0.2)))
+    access = feature(doc, "TrayCutouts", "M2 nut pockets, screw holes and access",
+                     Part.makeCompound(cuts))
+    tray = cut_feature(doc, "Tray", "Tray (print 1)", reinforced, access)
+
+    # Export one symmetric clamp. Two placements show it in the assembly.
+    strip = feature(doc, "ClampBlank", "Clamp blank",
+                    rounded_prism(2.5 - CLAMP_WIDTH / 2, 2.5 + CLAMP_WIDTH / 2,
+                                  0.45, DEPTH - 0.45, 0, CLAMP_THICKNESS, 0.9))
+    clamp_holes = feature(doc, "ClampHoles", "Clamp M2 clearance",
+                          Part.makeCompound([clearance_hole(2.5, y, 0, -0.2, CLAMP_THICKNESS + 0.2)
+                                             for y in HOLE_ROWS]))
+    clamp = cut_feature(doc, "Clamp", "Common clamp (print 2)", strip, clamp_holes)
+    doc.recompute()
+    # Main plate occupies the center; its actual component heights still
+    # need to be measured. Use the original bottom plate as the lower datum.
+    central_envelope = box(5, WIDTH - 5, 0, DEPTH, SUPPORT_Z - 5, SUPPORT_Z)
+    assert tray.Shape.common(central_envelope).Volume < 0.0001
+    for x in CORNER_HOLES:
+        for y in HOLE_ROWS:
+            screw = cylinder(x, y, 1.0, 0.1, SUPPORT_Z)
+            assert tray.Shape.common(screw).Volume < 0.0001
+    export_part(tray, "universalstar33_tray")
+    export_part(clamp, "universalstar33_clamp")
+
+    for name, x in (("LeftClamp", 0), ("RightClamp", WIDTH - 5)):
+        link = doc.addObject("App::Link", name)
+        link.setLink(clamp)
+        link.LinkPlacement = App.Placement(V(x, 0, top_z), App.Rotation())
+        link.Visibility = True
+    for obj in (blank, cavity, shell, reinforcement, reinforced, access,
+                strip, clamp_holes, clamp):
+        obj.Visibility = False
+    if App.GuiUp:
+        tray.ViewObject.ShapeColor = (0.18, 0.18, 0.19)
+        clamp.ViewObject.ShapeColor = (0.36, 0.36, 0.38)
+        Gui.activeDocument().activeView().viewAxonometric()
+        Gui.activeDocument().activeView().fitAll()
+    doc.recompute()
+    doc.saveAs(str(OUTPUT / "UniversalStar33_Case.FCStd"))
+
+
+build()
