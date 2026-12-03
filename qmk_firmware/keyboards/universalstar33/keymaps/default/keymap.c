@@ -118,18 +118,12 @@ void keyboard_post_init_user(void) {
 #endif
 }
 
-#ifndef VIAL_ENABLE
+#if defined(TAPPING_TERM_PER_KEY) && !defined(VIAL_ENABLE)
 uint16_t get_tapping_term(uint16_t keycode, keyrecord_t *record) {
   switch (keycode) {
-    // case RCTL_T(KC_SLSH):
-    // case RSFT_T(KC_DOT):
-    // case RSFT_T(KC_RBRC):
-    // case RCTL_T(KC_BSLS):
-    // case LSFT_T(KC_X):
-    // case LCTL_T(KC_Z):
-    // case LSFT_T(KC_LEFT):
-    // case LCTL_T(KC_BSPC):
-    //   return TAPPING_TERM + 100;
+    case LT(1, KC_B):
+    case LT(2, KC_N):
+      return 150;
     default:
       return TAPPING_TERM;
   }
