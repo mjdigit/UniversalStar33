@@ -35,7 +35,7 @@ Caseless (PCB sandwich mount)
 |Touchpad mounting plate|<image src="images/plate-touchpad.png" height="100px"><br/>gerber/touchpad.zip|
 
 
-## Build Guide
+## Build Guide (Common)
 ### Assemble the touchpad
 Put a double-sided adhesive sheet on the touchpad module.
 
@@ -90,8 +90,53 @@ Put key switches and key caps.
 
 ![Build Guild Key Switches 03](images/BuildGuide-keysw-03.jpg)
 
+Please continue from "Build Guide (PCB sandwitch mount)" if you want to build without keyboard case. Continue from "Build Guide (with case)" if you want to build with keyboard case.
 
-remained part T.B.D
+
+## Build Guide (PCB sandwitch mount)
+Fix 6 spacers onto top plate.
+
+![Build Guild PCB sandwitch mount 01](images/BuildGuide-pcbsw-01.jpg)
+
+![Build Guild PCB sandwitch mount 02](images/BuildGuide-pcbsw-02.jpg)
+
+
+Fix between touchpad plate and main plate using 4 spacers and M2 screws.
+
+![Build Guild PCB sandwitch mount 03](images/BuildGuide-pcbsw-03.jpg)
+
+Fix bottom plate then put rubber feets onto the bottom plate.
+
+![Build Guild PCB sandwitch mount 04](images/BuildGuide-pcbsw-04.jpg)
+
+![Build Guild PCB sandwitch mount 05](images/BuildGuide-pcbsw-05.jpg)
+
+Done.
+
+![Build Guild PCB sandwitch mount 06](images/BuildGuide-pcbsw-06.jpg)
+
+
+## Build Guide (with case)
+Put the keyboard onto the tray.
+
+![Build Guild Keyboard case 01](images/BuildGuide-case-01.jpg)
+
+Put clamp and insert M2 screws.
+
+![Build Guild Keyboard case 02](images/BuildGuide-case-02.jpg)
+
+Put M2 nuts from backside and fix the screws.
+
+![Build Guild Keyboard case 03](images/BuildGuide-case-03.jpg)
+
+Then put rubber feets.
+
+![Build Guild Keyboard case 04](images/BuildGuide-case-04.jpg)
+
+Done.
+
+![Build Guild Keyboard case 05](images/BuildGuide-case-05.jpg)
+
 
 ## QMK Firmware
 ### Firmware binary of default layout (no Vial support)
