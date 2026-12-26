@@ -145,6 +145,12 @@ Done.
 ### Vial support
 [universalstar33_vial.uf2](universalstar33_vial.uf2)
 
+* JSON for default layout
+  - [keymap_default.json](keymap_default.json)
+  - ![default keymap](images/UniversalStar33-all.png)
+* JSON for clear keymap to empty layout
+  - [keymap_empty.json](keymap_empty.json)
+
 ### How to build
 Build the default firmware from the QMK repository:
 
