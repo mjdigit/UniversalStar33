@@ -9636,6 +9636,12 @@
 			)
 		)
 	)
+	(gr_text "GND" (at 128 25.2 0) (layer "B.SilkS") (uuid "7f6b864d-6bd3-4508-821f-91b5265a7144") (effects (font (size 0.8 0.67) (thickness 0.12)) (justify mirror)))
+	(gr_text "3V3" (at 131.5 25.2 0) (layer "B.SilkS") (uuid "d3effa3b-c0d9-42a2-911f-8cd5ab5d8786") (effects (font (size 0.8 0.67) (thickness 0.12)) (justify mirror)))
+	(gr_text "SDA" (at 135 25.2 0) (layer "B.SilkS") (uuid "bdcd40c7-b701-43fc-b8e3-7199bc16ba30") (effects (font (size 0.8 0.67) (thickness 0.12)) (justify mirror)))
+	(gr_text "SCL" (at 138.5 25.2 0) (layer "B.SilkS") (uuid "0ff34c0a-aa7f-44fb-a035-448f6bbf0c61") (effects (font (size 0.8 0.67) (thickness 0.12)) (justify mirror)))
+	(gr_text "RDY" (at 142 25.2 0) (layer "B.SilkS") (uuid "baf23762-db55-4fa4-a6b9-0c028703b379") (effects (font (size 0.8 0.67) (thickness 0.12)) (justify mirror)))
+	(gr_text "RST" (at 145.5 25.2 0) (layer "B.SilkS") (uuid "9542d573-4cb7-4c6c-acfa-e68600031d63") (effects (font (size 0.8 0.67) (thickness 0.12)) (justify mirror)))
 	(gr_line
 		(start 170.15 25.85)
 		(end 170.15 57.35)
