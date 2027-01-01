@@ -1619,6 +1619,29 @@
 			(embedded_fonts no)
 		)
 	)
+	(global_label "3V3"
+		(shape input)
+		(at 156.21 35.56 180)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right)
+		)
+		(uuid "084191db-9281-4733-bec4-4d09c32d0ef6")
+		(property "Intersheetrefs" "${INTERSHEET_REFS}"
+			(at 149.7172 35.56 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify right)
+				(hide yes)
+			)
+		)
+	)
+	(label "NRST" (at 163.83 35.56 0) (effects (font (size 1.27 1.27)) (justify left bottom)) (uuid "bc9c06fd-53f9-4dbc-9468-ff863a6f67e8"))
 	(junction
 		(at 262.89 133.35)
 		(diameter 0)
@@ -2025,14 +2048,8 @@
 		(at 48.26 53.34)
 		(uuid "10fa0b62-6fae-4392-9e88-6da79f53ff10")
 	)
-	(no_connect
-		(at 127 25.4)
-		(uuid "3886af4e-8bd8-4ee5-973d-b1288bba52f5")
-	)
-	(no_connect
-		(at 50.8 53.34)
-		(uuid "51111a0d-7dec-4f1d-b134-9e131b6e5d5f")
-	)
+	(label "RDY" (at 127 25.4 180) (effects (font (size 1.27 1.27)) (justify right bottom)) (uuid "c52a6f94-8c5d-4128-bd30-8a0e1ef412f1"))
+	(label "NRST" (at 50.8 53.34 270) (effects (font (size 1.27 1.27)) (justify left bottom)) (uuid "b9a2be3e-36ea-4e33-9233-4d9e7006bab4"))
 	(no_connect
 		(at 135.89 20.32)
 		(uuid "6686aabb-438f-447a-9c0b-b4c5ed8ab010")
@@ -2041,14 +2058,8 @@
 		(at 35.56 48.26)
 		(uuid "be7864ef-9aba-40ca-9215-88788aafe252")
 	)
-	(no_connect
-		(at 53.34 53.34)
-		(uuid "cf4b279f-f2ee-4ede-a6b1-ce46ed905837")
-	)
-	(no_connect
-		(at 127 27.94)
-		(uuid "dad04fa5-4ca2-4847-8384-f137939f4472")
-	)
+	(label "RDY" (at 53.34 53.34 270) (effects (font (size 1.27 1.27)) (justify left bottom)) (uuid "2dae7158-dcc4-4e97-a0da-ae18d2e238a2"))
+	(label "NRST" (at 127 27.94 180) (effects (font (size 1.27 1.27)) (justify right bottom)) (uuid "a8516abf-7821-45a4-909e-c33811a5b33d"))
 	(no_connect
 		(at 135.89 43.18)
 		(uuid "fe40d902-2ebb-499d-a6da-394fb9000614")
@@ -12124,6 +12135,125 @@
 			(project "UniversalStar33_Assemble"
 				(path "/9ed34481-f64a-41f7-ba25-41be16308c74"
 					(reference "D20")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "Device:R")
+		(at 160.02 35.56 90)
+		(unit 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(uuid "023296b0-a75a-4728-b5c9-7ea4860a4a64")
+		(property "Reference" "R5"
+			(at 160.02 29.21 90)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "2.2k 1% 0603"
+			(at 160.02 31.75 90)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" "Resistor_SMD:R_0603_1608Metric"
+			(at 160.02 37.338 90)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Datasheet" "https://jlcpcb.com/partdetail/C4190"
+			(at 160.02 35.56 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Description" "2.2 kOhm 1% 0.1 W 0603 thick-film resistor, JLCPCB Basic part"
+			(at 160.02 35.56 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Manufacturer" "UNI-ROYAL(Uniroyal Elec)"
+			(at 160.02 35.56 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Manufacturer Part" "0603WAF2201T5E"
+			(at 160.02 35.56 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Supplier" "JLCPCB/LCSC"
+			(at 160.02 35.56 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "Supplier Part" "C4190"
+			(at 160.02 35.56 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "LCSC Part #" "C4190"
+			(at 160.02 35.56 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(property "JLCPCB Part #" "C4190"
+			(at 160.02 35.56 0)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(hide yes)
+			)
+		)
+		(pin "1" (uuid "057fc553-8ad7-4dfc-ae19-91c618855ff6")
+		)
+		(pin "2" (uuid "0e1e65f7-f314-44c8-9732-2a80f0f6ddf5")
+		)
+		(instances
+			(project ""
+				(path "/9ed34481-f64a-41f7-ba25-41be16308c74"
+					(reference "R5")
 					(unit 1)
 				)
 			)
