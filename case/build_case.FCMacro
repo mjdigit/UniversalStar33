@@ -1,8 +1,10 @@
 """Generate the UniversalStar33 case. Run in FreeCAD with this file in case/."""
 
-from math import atan2, degrees, hypot, sqrt
+from math import cos, radians, sin, sqrt, atan2, degrees, hypot
 from pathlib import Path
 import os
+import re
+import heapq
 
 import FreeCAD as App
 import Part
@@ -16,7 +18,10 @@ BOARD_THICKNESS = 1.6
 EDGE_CLEARANCE = 0.55
 WALL, FLOOR = 2.2, 2.2
 RIB_WIDTH, RIB_TOP = 2.2, 3.35
-SUPPORT_Z = 8.5
+SUPPORT_Z = 7.7  # stage 1: lower by 0.8 mm; confirm on real assembled hardware
+COMPONENT_CLEARANCE = 0.5
+INNER_RIGHT_RIB_WIDTH = 2.0  # minimum 2.0 mm across the MCU/screw corridor
+PCB_FILE = Path(__file__).resolve().parent.parent / "assemble" / "UniversalStar33_Assemble.kicad_pcb"
 CLAMP_THICKNESS = 2.0
 CLAMP_WIDTH = 4.9
 NUT_ACROSS_FLATS = 4.35  # cavity for a nominal 4 mm AF M2 hex nut
@@ -45,13 +50,246 @@ def cylinder(x, y, radius, z0, z1):
     return Part.makeCylinder(radius, z1 - z0, V(x, y, z0))
 
 
-def floor_rib(start, end):
-    x, y = start
-    dx, dy = end[0] - x, end[1] - y
-    rib = box(0, hypot(dx, dy), -RIB_WIDTH / 2, RIB_WIDTH / 2, FLOOR - 0.2, RIB_TOP)
-    rib.rotate(V(0, 0, 0), V(0, 0, 1), degrees(atan2(dy, dx)))
-    rib.translate(V(x, y, 0))
+def component_keepouts():
+    """XY projections in tray coordinates, conservatively padded by 0.5 mm.
+
+    KiCad footprint positions are transformed from the source board; Choc
+    bounds include backside silk, solder terminals and locating / center pins.
+    The central cable and MCU projections are separately reserved to permit
+    a rib on each side without reducing the 0.5 mm component clearance.
+    """
+    footprints = re.split(r'\n\t\(footprint ', PCB_FILE.read_text(encoding="utf-8"))[1:]
+    keepouts, switches = [], []
+    for fp in footprints:
+        name = fp.split('"')[1]
+        pos = re.search(r'^\t\t\(at ([^\n]+)\)', fp, re.M)
+        if not pos:
+            raise ValueError(f"Missing position for {name}")
+        x, y, *angle = map(float, pos.group(1).split())
+        a = radians(angle[0] if angle else 0)
+        if "Choc_v2_Hotswap" in name:
+            switches.append((round(x - 17.5, 5), round(82.3 - y, 5)))
+            # Body: stepped outline from backside footprint silk, plus the
+            # actual two solder-pad rectangles and switch locating holes.
+            # The exterior silkscreen terminal marker is not a component.
+            bounds = [(-2.38, 2.38, -8.30, -3.50), (1.25, 3.55, -7.35, -1.30),
+                      (2.3, 7.38, -6.10, -1.30), (6.85, 9.85, -5.45, -1.95),
+                      (-5.05, -2.05, -7.65, -4.15), (-2.4, 2.4, -2.4, 2.4),
+                      (-5.6, -4.4, 4.95, 6.15)]
+        elif "Diode_SMD:D_SOD-123" in name:
+            bounds = [(-2.35, 2.35, -1.15, 1.15)]
+        elif "FPC-05F-6PH20" in name:
+            bounds = [(-4.05, 4.05, -4.2, 2.05)]
+        elif "RP2040-Zero" in name:
+            # The footprint silkscreen specifies the 18 x 23.5 mm module
+            # outline; the common 0.5 mm clearance is added below.
+            bounds = [(-9.0, 9.0, -11.75, 11.75)]
+        elif "0603_1608Metric" in name:
+            bounds = [(-1.48, 1.48, -0.73, 0.73)]
+        elif "M2_ScrewHole" in name or "M2_SpacerHole" in name:
+            # Conservative 5 mm diameter round screw-head/spacer envelope.
+            # Use circumscribed strips rather than a square (which falsely
+            # blocks the space between the round screw and the MCU).
+            cx, cy = x-17.5, 82.3-y
+            radius = 2.5+COMPONENT_CLEARANCE
+            for i in range(24):
+                y0, y1 = -radius+i*radius/12, -radius+(i+1)*radius/12
+                d = 0.0 if y0<=0<=y1 else min(abs(y0),abs(y1))
+                dx = sqrt(radius*radius-d*d)
+                keepouts.append((cx-dx,cx+dx,cy+y0,cy+y1))
+            continue
+        else:
+            raise ValueError(f"Unrecognized footprint: {name}; define a keepout")
+        for x0, x1, y0, y1 in bounds:
+            vertices = [(x + u*cos(a) + v*sin(a) - 17.5,
+                         82.3 - (y - u*sin(a) + v*cos(a)))
+                        for u in (x0, x1) for v in (y0, y1)]
+            keepouts.append((min(q[0] for q in vertices) - COMPONENT_CLEARANCE,
+                             max(q[0] for q in vertices) + COMPONENT_CLEARANCE,
+                             min(q[1] for q in vertices) - COMPONENT_CLEARANCE,
+                             max(q[1] for q in vertices) + COMPONENT_CLEARANCE))
+    assert len(switches) == 33
+    # Reserve the cable bend and central approach to the touchpad. The
+    # controller and its screws have separate keepouts above. The cable's
+    # exact installed bend still requires a physical fit check.
+    keepouts.append((112.0, 134.0, 20.0, DEPTH))
+    # Both sides use the same number and nominal pitch of ribs. Exact
+    # mirror symmetry cannot be maintained at the diode/socket detours,
+    # because all footprints have the same orientation.
+    return keepouts, switches
+
+
+def point_segment_dist(p, a, b):
+    dx, dy = b[0]-a[0], b[1]-a[1]
+    t = max(0., min(1., ((p[0]-a[0])*dx+(p[1]-a[1])*dy)/(dx*dx+dy*dy))) if dx or dy else 0.
+    return hypot(p[0]-a[0]-t*dx, p[1]-a[1]-t*dy)
+
+
+def segment_rectangle_dist(a, b, rect):
+    """Exact minimum XY distance between a straight segment and a rectangle."""
+    x0, x1, y0, y1 = rect
+    lo, hi = 0., 1.
+    for p, v, u, w in ((a[0], b[0]-a[0], x0, x1), (a[1], b[1]-a[1], y0, y1)):
+        if abs(v) < 1e-12:
+            if p < u or p > w:
+                lo = 2.
+                break
+            continue
+        t1, t2 = sorted(((u-p)/v, (w-p)/v))
+        lo, hi = max(lo, t1), min(hi, t2)
+    if lo <= hi:
+        return 0.
+    corners = [(x0,y0), (x0,y1), (x1,y0), (x1,y1)]
+    return min([point_segment_dist(p,a,b) for p in corners]
+               +[hypot(max(x0-p[0],0.,p[0]-x1),
+                       max(y0-p[1],0.,p[1]-y1)) for p in (a,b)])
+
+
+def route_vertical(keepouts, lo, hi, preferred, step=0.1, width=RIB_WIDTH):
+    """A* search a continuous, constant-width route between the two edge ribs.
+
+    A circular clearance around the rib centre accounts for diagonal segments
+    and rounded joints. The search remains within one inter-key corridor.
+    """
+    r = width/2 + 0.02
+    local = [k for k in keepouts if k[0] < hi+3 and k[1] > lo-3]
+    nmax = int((hi-lo)/step)
+    mmax = round((DEPTH-0.8)/step)
+    step_y = (DEPTH-0.8)/mmax
+
+    def xy(n,m):
+        return lo+n*step, 0.4+m*step_y
+
+    good = []
+    for m in range(mmax+1):
+        y = xy(0,m)[1]
+        bad = []
+        for x0,x1,y0,y1 in local:
+            q = max(y0-y,0.,y-y1)
+            if q <= r:
+                dx = sqrt(r*r-q*q)
+                bad.append((x0-dx,x1+dx))
+        good.append([not any(a<=xy(n,m)[0]<=b for a,b in bad)
+                     for n in range(nmax+1)])
+
+    distance, previous, heap = {}, {}, []
+    for n in range(nmax+1):
+        if good[0][n]:
+            w = 0.06*abs(xy(n,0)[0]-preferred)
+            distance[n,0] = w
+            heapq.heappush(heap, (mmax*step_y+w,w,n,0))
+    while heap:
+        _,d,n,m = heapq.heappop(heap)
+        if d != distance.get((n,m)):
+            continue
+        if m == mmax:
+            path = [(n,m)]
+            while path[-1] in previous:
+                path.append(previous[path[-1]])
+            return [xy(*q) for q in reversed(path)]
+        for dn,dm in [(0,1),(-1,1),(1,1),(-1,0),(1,0),(-1,-1),(1,-1),(0,-1)]:
+            u,v = n+dn,m+dm
+            if not (0<=u<=nmax and 0<=v<=mmax) or not good[v][u]:
+                continue
+            if u!=n and v!=m and not(good[m][u] and good[v][n]):
+                continue
+            w = d+hypot(dn*step,dm*step_y)+0.003*abs(xy(u,v)[0]-preferred)
+            if dm<0:
+                w += 0.05
+            if w < distance.get((u,v),float("inf")):
+                distance[u,v] = w
+                previous[u,v] = n,m
+                heapq.heappush(heap,(w+(mmax-v)*step_y,w,u,v))
+    raise RuntimeError(f"No continuous {width} mm rib in corridor {lo}..{hi}")
+
+
+def simplify_route(path, keepouts, width=RIB_WIDTH):
+    """Remove redundant grid points, accepting only geometrically safe shortcuts."""
+    r = width/2
+    local = [k for k in keepouts if k[0]<max(p[0] for p in path)+r
+             and k[1]>min(p[0] for p in path)-r]
+    p = [path[0]]
+    for a,b,c in zip(path,path[1:],path[2:]):
+        if abs((b[0]-a[0])*(c[1]-b[1])-(b[1]-a[1])*(c[0]-b[0]))>1e-8:
+            p.append(b)
+    p.append(path[-1])
+    j, out = 0, [p[0]]
+    while j < len(p)-1:
+        for k in range(len(p)-1,j,-1):
+            if all(segment_rectangle_dist(p[j],p[k],rect)>=r+0.005 for rect in local):
+                break
+        else:
+            raise RuntimeError("No safe route segment")
+        out.append(p[k])
+        j = k
+    return out
+
+
+def routed_rib(path, width=RIB_WIDTH):
+    """Extrude a continuous constant-width polyline with round joints."""
+    parts = []
+    r = width/2
+    for a,b in zip(path,path[1:]):
+        dx,dy = b[0]-a[0],b[1]-a[1]
+        bar = box(0,hypot(dx,dy),-r,r,FLOOR-0.2,RIB_TOP)
+        bar.rotate(V(0,0,0),V(0,0,1),degrees(atan2(dy,dx)))
+        bar.translate(V(a[0],a[1],0))
+        parts.append(bar)
+    parts.extend(cylinder(x,y,r,FLOOR-0.2,RIB_TOP) for x,y in path)
+    rib = parts[0].fuse(parts[1:]).removeSplitter()
+    assert rib.isValid() and len(rib.Solids)==1
     return rib
+
+
+def grid_ribs(keepouts, switches):
+    rows = sorted({y for _,y in switches})
+    cols = sorted({x for x,_ in switches})
+    # The front interior crossbar fits between the diode courtyard and
+    # the nearby spacer keepouts. The rear crossbar ends after intersecting
+    # the innermost full vertical rib on each side; leave the MCU/FPC bay open.
+    front_y, rear_y = rows[0]+8.0, rows[1]+8.35
+    spans = [(3.5,WIDTH-3.5,front_y), (3.5,88.0,rear_y),
+             (WIDTH-88.0,WIDTH-3.5,rear_y)]
+    horizontal = []
+    for x0,x1,y in spans:
+        bb = (x0,x1,y-RIB_WIDTH/2,y+RIB_WIDTH/2)
+        for a,b,c,d in keepouts:
+            assert min(x1,b)-max(x0,a)<=1e-7 or min(bb[3],d)-max(bb[2],c)<=1e-7, "Horizontal keepout overlap"
+        horizontal.append(box(x0,x1,bb[2],bb[3],FLOOR-0.2,RIB_TOP))
+    vertical = []
+    by_gap = {}
+    # Five continuous ribs per side. The two inner paths follow the actual
+    # central component boundaries; only the narrow right path uses 2.0 mm.
+    for gap in (0,1,2,3,4,7,8,9,10,11):
+        a,b = cols[gap:gap+2]
+        width = INNER_RIGHT_RIB_WIDTH if gap==7 else RIB_WIDTH
+        path = simplify_route(route_vertical(keepouts,a+0.5,b-0.5,(a+b)/2,width=width),keepouts,width)
+        min_dist = min(segment_rectangle_dist(a,b,k) for a,b in zip(path,path[1:]) for k in keepouts)
+        assert min_dist >= width/2+0.004
+        rib = routed_rib(path,width)
+        assert rib.common(horizontal[0]).Volume > 0.01
+        if gap not in (4,7):
+            assert rib.common(horizontal[1 if gap<4 else 2]).Volume > 0.01
+        by_gap[gap] = rib
+        vertical.append(rib)
+        print(f"Vertical rib {gap}: {width:.1f} mm, {len(path)} points, {min_dist-width/2+COMPONENT_CLEARANCE:.3f} mm conservative clearance")
+    # Route extensions of the rear crossbar around its two central screw
+    # keepouts. Both paths were selected by 2D routing and are revalidated
+    # on every build rather than assuming the board layout is unchanged.
+    for gap, side, path in [
+        (4,1,[(87.5,38.0),(97.5,38.0),(100.7,41.4),(101.4,42.7),
+              (102.8,43.7),(105.9,43.8),(108.8,43.7)]),
+        (7,2,[(174.5,38.0),(158.9,35.6),(153.9,35.6)]),
+    ]:
+        width = INNER_RIGHT_RIB_WIDTH
+        assert all(segment_rectangle_dist(a,b,k)>=width/2+0.004
+                   for a,b in zip(path,path[1:]) for k in keepouts)
+        branch = routed_rib(path,width)
+        assert branch.common(horizontal[side]).Volume>0.01
+        assert branch.common(by_gap[gap]).Volume>0.01
+        horizontal.append(branch)
+        print(f"Rear crossbar extension to vertical rib {gap}: connected")
+    return horizontal, vertical
 
 
 def hex_pocket(x, y, travel):
@@ -128,23 +366,31 @@ def build():
         rounded_prism(WIDTH - 4.65, WIDTH + 1.45, -0.95, DEPTH + 0.95,
                       FLOOR - 0.25, SUPPORT_Z, 1.25),
     ]
-    # Continuous ribs tie the long walls to both end supports. The inset
-    # rear rib also crosses below the USB notch.
+    keepouts, switches = component_keepouts()
+    # Edge ribs maintain the longitudinal load path. Keep rear middle low
+    # underneath the lowered USB opening and the reserved controller area.
     long_ribs = [
-        box(3.5, WIDTH - 3.5, -0.85, 1.65, FLOOR - 0.2, RIB_TOP),
-        box(3.5, WIDTH - 3.5, DEPTH - 1.65, DEPTH + 0.85, FLOOR - 0.2, RIB_TOP),
+        box(3.5, WIDTH - 3.5, -0.85, 1.5, FLOOR - 0.2, RIB_TOP),
+        box(3.5, 101.0, DEPTH - 1.65, DEPTH + 0.85, FLOOR - 0.2, RIB_TOP),
+        box(161.0, WIDTH - 3.5, DEPTH - 1.65, DEPTH + 0.85, FLOOR - 0.2, RIB_TOP),
+        box(100.8, 161.2, DEPTH - 1.65, DEPTH + 0.85, FLOOR - 0.2, 2.55),
     ]
-    # Two X bays per side. Mirror the bays across the tray centerline and
-    # leave the center clear for USB and button access.
-    left_bays = [(7, 58), (58, 109)]
-    right_bays = [(WIDTH - x1, WIDTH - x0) for x0, x1 in reversed(left_bays)]
-    front, rear = 0.8, DEPTH - 0.8
-    diagonal_ribs = []
-    for x0, x1 in left_bays + right_bays:
-        diagonal_ribs.append(floor_rib((x0, front), (x1, rear)))
-        diagonal_ribs.append(floor_rib((x0, rear), (x1, front)))
-    braces = supports + long_ribs + diagonal_ribs
-    reinforcement = feature(doc, "Reinforcements", "End supports and longitudinal / diagonal ribs",
+    horizontal, vertical = grid_ribs(keepouts, switches)
+    grid = horizontal + vertical
+    # Check real CAD solids against each relevant expanded component envelope.
+    # Diagonal paths are validated both analytically and in the resulting CAD.
+    for rib in grid:
+        bb = rib.BoundBox
+        for x0,x1,y0,y1 in keepouts:
+            if min(bb.XMax,x1)-max(bb.XMin,x0) > 1e-7 and min(bb.YMax,y1)-max(bb.YMin,y0) > 1e-7:
+                envelope = box(x0,x1,y0,y1,FLOOR-0.2,RIB_TOP)
+                assert rib.common(envelope).Volume < 0.00001, "Grid keepout overlap"
+    # Ensure all vertical ribs tie both long walls together.
+    for rib in vertical:
+        assert rib.common(long_ribs[0]).Volume > 0.01
+        assert sum(rib.common(r).Volume for r in long_ribs[1:]) > 0.01
+    braces = supports + long_ribs + grid
+    reinforcement = feature(doc, "Reinforcements", "End supports and continuous routed ribs",
                             braces[0].fuse(braces[1:]).removeSplitter())
     reinforced = doc.addObject("Part::MultiFuse", "ReinforcedShell")
     reinforced.Label = "Tray before holes"
@@ -155,14 +401,14 @@ def build():
     # USB cable relief opens at the rear lip. Button access copies the
     # existing KiCad bottom-plate cutouts, with 0.25 mm added per side.
     cuts = [rounded_prism(USB_X - 7.5, USB_X + 7.5, DEPTH - 1.4, DEPTH + outside + 1,
-                           3.35, top_z + 1, 0.6)]
+                           2.55, top_z + 1, 0.6)]
     for x0, x1 in ((154.03005, 157.53005), (163.12995, 166.62995)):
         cuts.append(rounded_prism(x0 - 17.5 - 0.25, x1 - 17.5 + 0.25,
                                   82.3 - 42.584897 - 0.25, 82.3 - 38.084897 + 0.25,
                                   -0.2, FLOOR + 0.5, 0.65))
-    access_clearance = min(rib.distToShape(opening)[0] for rib in diagonal_ribs for opening in cuts)
+    access_clearance = min(rib.distToShape(opening)[0] for rib in grid for opening in cuts)
     assert access_clearance > 0.5
-    print(f"Diagonal ribs to access cutouts: {access_clearance:.2f} mm minimum")
+    print(f"Grid ribs to access cutouts: {access_clearance:.2f} mm minimum")
     for x in CORNER_HOLES:
         for y in HOLE_ROWS:
             cuts.append(hex_pocket(x, y, FLOAT_X).fuse(
@@ -180,10 +426,20 @@ def build():
                                              for y in HOLE_ROWS]))
     clamp = cut_feature(doc, "Clamp", "Common clamp (print 2)", strip, clamp_holes)
     doc.recompute()
-    # Main plate occupies the center; its actual component heights still
-    # need to be measured. Use the original bottom plate as the lower datum.
-    central_envelope = box(5, WIDTH - 5, 0, DEPTH, SUPPORT_Z - 5, SUPPORT_Z)
-    assert tray.Shape.common(central_envelope).Volume < 0.0001
+    # The original 5 mm lower envelope leaves 0.5 mm above the flat floor.
+    # Raised ribs are allowed within that envelope only outside the projected
+    # keepouts. Actual component stack heights still require physical checks.
+    assert SUPPORT_Z - 5.0 - FLOOR >= 0.49
+    # The grid is checked above. Verify the edge ribs independently, which
+    # avoids performing hundreds of booleans on the entire finished tray.
+    for r in long_ribs:
+        bb = r.BoundBox
+        if bb.ZMax <= SUPPORT_Z-5.0:
+            continue
+        for x0,x1,y0,y1 in keepouts:
+            if min(bb.XMax,x1)-max(bb.XMin,x0)>1e-7 and min(bb.YMax,y1)-max(bb.YMin,y0)>1e-7:
+                envelope = box(x0,x1,y0,y1,SUPPORT_Z-5.0,SUPPORT_Z)
+                assert r.common(envelope).Volume < 0.0001, "Edge rib / component overlap"
     for x in CORNER_HOLES:
         for y in HOLE_ROWS:
             screw = cylinder(x, y, 1.0, 0.1, SUPPORT_Z)
