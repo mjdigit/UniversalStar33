@@ -21,6 +21,7 @@ SWITCH_CLIP_THICKNESS = 1.2
 SWITCH_RELIEF_WIDTH, SWITCH_RELIEF_LENGTH = 15.5, 7.0
 EDGE_CLEARANCE = 0.55
 WALL, FLOOR = 2.2, 2.2
+TRAY_OUTER_EDGE_RADIUS = 1.0
 RIB_WIDTH, RIB_TOP = 2.2, 3.35
 SUPPORT_Z = PLATE_TOP_Z - PLATE_THICKNESS
 # The switch seating plane is unchanged. Keep the same lower-component
@@ -37,6 +38,8 @@ NUT_DEPTH = 3.0  # seats a nominal 1.6 mm M2 nut for an 8 mm screw
 FLOAT_X = 0.60
 USB_X = 160.33 - 17.5
 USB_HALF_WIDTH = 7.5
+USB_BOTTOM_RADIUS = 2.0
+USB_SILL_Z = 2.55
 # For the rear edge only: assumed 3 mm maximum protrusion below the Main
 # PCB for M2 screw heads and FPC cable slack. Add 0.5 mm vertical
 # allowance; these heights require physical fit checks. The RP2040
@@ -60,6 +63,36 @@ def rounded_prism(x0, x1, y0, y1, z0, z1, radius):
         if abs(edge.Vertexes[0].Point.z - edge.Vertexes[-1].Point.z) > 0.01
     ]
     return solid.makeFillet(radius, vertical_edges)
+
+
+def outer_tray_blank(x0, x1, y0, y1, z0, z1):
+    """Round the horizontal exterior perimeter only, before cutting the cavity."""
+    shape = rounded_prism(x0, x1, y0, y1, z0, z1, 4.0)
+    edges = [e for e in shape.Edges if
+             all(abs(v.Point.z-z0)<1e-7 for v in e.Vertexes) or
+             all(abs(v.Point.z-z1)<1e-7 for v in e.Vertexes)]
+    assert len(edges) == 16, "Unexpected exterior perimeter edges"
+    result = shape.makeFillet(TRAY_OUTER_EDGE_RADIUS, edges)
+    assert result.isValid() and len(result.Solids)==1
+    return result
+
+
+def usb_cutout(x0, x1, y0, y1, z0, z1):
+    """Preserve the existing rectangular mouth bounds; round its bottom XZ corners."""
+    # Retain the existing 0.6 mm plan-view corner relief, then intersect
+    # with an extrusion rounded only on the two bottom rear-view corners.
+    plan = rounded_prism(x0, x1, y0, y1, z0, z1, 0.6)
+    profile = box(x0, x1, y0-0.1, y1+0.1, z0, z1)
+    bottom_edges = [e for e in profile.Edges if
+                    all(abs(v.Point.z-z0)<1e-7 for v in e.Vertexes) and
+                    abs(e.Vertexes[0].Point.y-e.Vertexes[-1].Point.y)>0.01]
+    assert len(bottom_edges)==2
+    rounded = profile.makeFillet(USB_BOTTOM_RADIUS, bottom_edges)
+    result = plan.common(rounded).removeSplitter()
+    assert result.isValid() and len(result.Solids)==1
+    assert abs(result.BoundBox.XLength-(x1-x0))<1e-7
+    assert abs(result.BoundBox.ZLength-(z1-z0))<1e-7
+    return result
 
 
 def cylinder(x, y, radius, z0, z1):
@@ -336,8 +369,8 @@ def build():
     doc = App.newDocument("UniversalStar33_Case")
     top_z = PLATE_TOP_Z
     outside = EDGE_CLEARANCE + WALL
-    shell_blank = rounded_prism(-outside, WIDTH + outside, -outside, DEPTH + outside,
-                                0, top_z, 4.0)
+    shell_blank = outer_tray_blank(-outside, WIDTH + outside, -outside, DEPTH + outside,
+                                   0, top_z)
     cavity_shape = rounded_prism(-EDGE_CLEARANCE, WIDTH + EDGE_CLEARANCE,
                                  -EDGE_CLEARANCE, DEPTH + EDGE_CLEARANCE,
                                  FLOOR, top_z + 1, 2.0)
@@ -407,9 +440,9 @@ def build():
 
     # USB cable relief opens at the rear lip. Button access copies the
     # existing KiCad bottom-plate cutouts, with 0.25 mm added per side.
-    cuts = [rounded_prism(USB_X - USB_HALF_WIDTH, USB_X + USB_HALF_WIDTH,
-                           DEPTH - 1.4, DEPTH + outside + 1,
-                           2.55, top_z + 1, 0.6)]
+    cuts = [usb_cutout(USB_X - USB_HALF_WIDTH, USB_X + USB_HALF_WIDTH,
+                       DEPTH - 1.4, DEPTH + outside + 1,
+                       USB_SILL_Z, top_z + 1)]
     assert all(r.common(cuts[0]).Volume < 0.00001 for r in long_ribs)
     for x0, x1 in ((154.03005, 157.53005), (163.12995, 166.62995)):
         cuts.append(rounded_prism(x0 - 17.5 - 0.25, x1 - 17.5 + 0.25,
