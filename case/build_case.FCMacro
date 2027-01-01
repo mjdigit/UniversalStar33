@@ -13,17 +13,27 @@ import MeshPart
 
 OUTPUT = Path(os.environ.get("UNIVERSALSTAR33_CASE_DIR") or Path(__file__).resolve().parent)
 WIDTH, DEPTH = 262.0, 58.7
-BOARD_THICKNESS = 1.6
+LEGACY_PLATE_THICKNESS = 1.6
+PLATE_TOP_Z = 9.3  # preserve existing switch-seating elevation
+PLATE_THICKNESS = 2.0
+SWITCH_OPENING = 14.1
+SWITCH_CLIP_THICKNESS = 1.2
+SWITCH_RELIEF_WIDTH, SWITCH_RELIEF_LENGTH = 15.5, 7.0
 EDGE_CLEARANCE = 0.55
 WALL, FLOOR = 2.2, 2.2
 RIB_WIDTH, RIB_TOP = 2.2, 3.35
-SUPPORT_Z = 7.7  # stage 1: lower by 0.8 mm; confirm on real assembled hardware
+SUPPORT_Z = PLATE_TOP_Z - PLATE_THICKNESS
+# The switch seating plane is unchanged. Keep the same lower-component
+# envelope as stage 1 instead of moving it down with the thicker plate.
+COMPONENT_REFERENCE_Z = PLATE_TOP_Z - LEGACY_PLATE_THICKNESS
 COMPONENT_CLEARANCE = 0.5
 PCB_FILE = Path(__file__).resolve().parent.parent / "assemble" / "UniversalStar33_Assemble.kicad_pcb"
-CLAMP_THICKNESS = 2.0
-CLAMP_WIDTH = 4.9
+TOP_PCB_FILE = PCB_FILE.with_name("top.kicad_pcb")
+SCREW_CLEARANCE_DIAMETER = 2.4
+CENTRE_POST_DIAMETER = 3.9  # through Main PCB's existing 4.4 mm holes
+CENTRE_BASE_DIAMETER, CENTRE_BASE_TOP = 6.4, 4.3
 NUT_ACROSS_FLATS = 4.35  # cavity for a nominal 4 mm AF M2 hex nut
-NUT_DEPTH = 2.1
+NUT_DEPTH = 3.0  # seats a nominal 1.6 mm M2 nut for an 8 mm screw
 FLOAT_X = 0.60
 USB_X = 160.33 - 17.5
 USB_HALF_WIDTH = 7.5
@@ -35,6 +45,7 @@ REAR_SHALLOW_DEPTH = 3.0 + COMPONENT_CLEARANCE
 FULL_ENVELOPE_DEPTH = 5.0
 CORNER_HOLES = (2.5, WIDTH - 2.5)
 HOLE_ROWS = (2.5, DEPTH - 2.5)
+CORNER_MOUNTS = [(x, y) for x in CORNER_HOLES for y in HOLE_ROWS]
 V = App.Vector
 
 
@@ -64,12 +75,15 @@ def component_keepouts():
     a rib on each side without reducing the 0.5 mm component clearance.
     """
     footprints = re.split(r'\n\t\(footprint ', PCB_FILE.read_text(encoding="utf-8"))[1:]
-    keepouts, switches, edge_keepouts = [], [], []
+    keepouts, switches, edge_keepouts, post_keepouts = [], [], [], []
+    centre_mounts = []
     mcu_right_x = None
 
-    def add_keepout(rect, edge_depth=FULL_ENVELOPE_DEPTH):
+    def add_keepout(rect, edge_depth=FULL_ENVELOPE_DEPTH, mount_hole=False):
         keepouts.append(rect)
         edge_keepouts.append((*rect, edge_depth))
+        if not mount_hole:
+            post_keepouts.append(rect)
     for fp in footprints:
         name = fp.split('"')[1]
         pos = re.search(r'^\t\t\(at ([^\n]+)\)', fp, re.M)
@@ -103,6 +117,10 @@ def component_keepouts():
             # blocks the space between the round screw and the MCU).
             cx, cy = x-17.5, 82.3-y
             radius = 2.5+COMPONENT_CLEARANCE
+            mount_hole = "M2_SpacerHole" in name
+            if mount_hole:
+                centre_mounts.append((round(cx, 5), round(cy, 5)))
+                assert "(drill 4.4)" in fp, "Recheck through-PCB post diameter"
             for i in range(24):
                 y0, y1 = -radius+i*radius/12, -radius+(i+1)*radius/12
                 d = 0.0 if y0<=0<=y1 else min(abs(y0),abs(y1))
@@ -111,7 +129,7 @@ def component_keepouts():
                 # spacer used in the separate sandwich-mount assembly.
                 edge_depth = (REAR_SHALLOW_DEPTH if "M2_ScrewHole" in name
                               else FULL_ENVELOPE_DEPTH)
-                add_keepout((cx-dx,cx+dx,cy+y0,cy+y1), edge_depth)
+                add_keepout((cx-dx,cx+dx,cy+y0,cy+y1), edge_depth, mount_hole)
             continue
         else:
             raise ValueError(f"Unrecognized footprint: {name}; define a keepout")
@@ -135,7 +153,8 @@ def component_keepouts():
     # The installed cable slack/bend still needs a physical fit check.
     add_keepout((110.0, 128.0, 20.0, DEPTH), REAR_SHALLOW_DEPTH)
     assert mcu_right_x is not None
-    return keepouts, switches, edge_keepouts, mcu_right_x
+    assert len(centre_mounts) == 2
+    return keepouts, switches, edge_keepouts, mcu_right_x, sorted(centre_mounts), post_keepouts
 
 
 def grid_ribs(keepouts, switches):
@@ -203,13 +222,82 @@ def hex_pocket(x, y, travel):
 
 
 def clearance_hole(x, y, travel, z0, z1):
-    radius = 1.25
+    radius = SCREW_CLEARANCE_DIAMETER / 2
     if travel == 0:
         return cylinder(x, y, radius, z0, z1)
     return box(x - travel, x + travel, y - radius, y + radius, z0, z1).fuse([
         cylinder(x - travel, y, radius, z0, z1),
         cylinder(x + travel, y, radius, z0, z1),
     ])
+
+
+def pcb_position(fp):
+    pos = re.search(r'^\t\t\(at ([^\n]+)\)', fp, re.M)
+    x,y,*_ = map(float, pos.group(1).split())
+    return round(x-17.5, 5), round(82.3-y, 5)
+
+
+def top_plate_outline(switches, mounts):
+    """Recover the exact existing PCB plate outline, including touchpad cutout."""
+    source = TOP_PCB_FILE.read_text(encoding="utf-8")
+    footprints = re.split(r'\n\t\(footprint ', source)[1:]
+    top_switches = [pcb_position(fp) for fp in footprints if "SW_Hole_1u_JLC" in fp.split('"')[1]]
+    top_mounts = [pcb_position(fp) for fp in footprints if "M2_ScrewHole" in fp.split('"')[1]]
+    assert sorted(top_switches) == sorted(switches), "Top / Main PCB switch mismatch"
+    assert sorted(top_mounts) == sorted(mounts), "Top / Main / tray mounting holes mismatch"
+    edges = []
+    for m in re.finditer(r'^\t\(gr_(line|arc)\s*\n(.*?)^\t\)', source, re.M | re.S):
+        kind, data = m.groups()
+        if '(layer "Edge.Cuts")' not in data:
+            continue
+        def point(token):
+            x,y = map(float, re.search(r'\(' + token + r' ([^\n)]+)\)', data).group(1).split())
+            return V(round(x-17.5, 5), round(82.3-y, 5), 0)
+        if kind == 'line':
+            edges.append(Part.makeLine(point('start'), point('end')))
+        else:
+            edges.append(Part.Arc(point('start'), point('mid'), point('end')).toShape())
+    wires = Part.sortEdges(edges)
+    assert len(wires) == 1, "Expected a single closed top-plate perimeter"
+    wire = Part.Wire(wires[0])
+    assert wire.isClosed()
+    face = Part.Face(wire)
+    assert face.isValid()
+    return face
+
+
+def build_top_plate(doc, switches, mounts):
+    outline = top_plate_outline(switches, mounts)
+    blank = feature(doc, "TopPlateBlank", "Top plate original PCB outline", outline.extrude(V(0,0,PLATE_THICKNESS)))
+    base_hole = SWITCH_OPENING/2
+    relief_h = PLATE_THICKNESS - SWITCH_CLIP_THICKNESS
+    openings, reliefs, screw_holes, legacy_holes = [], [], [], []
+    for x,y in switches:
+        openings.append(box(x-base_hole,x+base_hole,y-base_hole,y+base_hole,-0.2,PLATE_THICKNESS+0.2))
+        # LightSeeker/AutoKDK uses 14.1 mm square openings and underside
+        # side-clip reliefs of 15.5 x 7.0 mm in a 1.2 mm effective latch
+        # section. Use the same functional relief without the external
+        # raised ring so the switch seat stays flush with the tray lip.
+        reliefs.append(box(x-SWITCH_RELIEF_WIDTH/2,x+SWITCH_RELIEF_WIDTH/2,
+                           y-SWITCH_RELIEF_LENGTH/2,y+SWITCH_RELIEF_LENGTH/2,-0.2,relief_h))
+        legacy_holes.append(box(x-base_hole,x+base_hole,y-base_hole,y+base_hole,-0.2,LEGACY_PLATE_THICKNESS+0.2))
+    for x,y in mounts:
+        screw_holes.append(cylinder(x,y,SCREW_CLEARANCE_DIAMETER/2,-0.2,PLATE_THICKNESS+0.2))
+        legacy_holes.append(cylinder(x,y,1.1,-0.2,LEGACY_PLATE_THICKNESS+0.2))
+    # Each clip relief overlaps its square hole; fuse each pair before
+    # forming the compound so the Part cut has non-overlapping tools.
+    tools = [a.fuse(b).removeSplitter() for a,b in zip(openings,reliefs)] + screw_holes
+    cuts = feature(doc, "TopPlateCutouts", "33 stepped switch holes and 6 M2 holes", Part.makeCompound(tools))
+    plate = cut_feature(doc, "TopPlate", "3DP top plate (print 2)", blank,cuts)
+    doc.recompute()
+    assert plate.Shape.isValid() and len(plate.Shape.Solids)==1
+    for x,y in switches:
+        assert not plate.Shape.isInside(V(x,y,PLATE_THICKNESS/2),1e-6,True)
+        assert not plate.Shape.isInside(V(x+7.4,y,relief_h/2),1e-6,True)
+        assert plate.Shape.isInside(V(x+7.4,y,PLATE_THICKNESS-0.1),1e-6,True)
+    legacy = outline.extrude(V(0,0,LEGACY_PLATE_THICKNESS)).cut(Part.makeCompound(legacy_holes))
+    print(f"Original FR4 top plate: {legacy.Volume:.2f} mm^3; new 3DP plate: {plate.Shape.Volume:.2f} mm^3")
+    return plate, blank, cuts
 
 
 def feature(document, name, label, shape):
@@ -246,7 +334,7 @@ def export_part(obj, stem):
 
 def build():
     doc = App.newDocument("UniversalStar33_Case")
-    top_z = SUPPORT_Z + BOARD_THICKNESS
+    top_z = PLATE_TOP_Z
     outside = EDGE_CLEARANCE + WALL
     shell_blank = rounded_prism(-outside, WIDTH + outside, -outside, DEPTH + outside,
                                 0, top_z, 4.0)
@@ -263,7 +351,8 @@ def build():
         rounded_prism(WIDTH - 4.65, WIDTH + 1.45, -0.95, DEPTH + 0.95,
                       FLOOR - 0.25, SUPPORT_Z, 1.25),
     ]
-    keepouts, switches, edge_keepouts, mcu_right_x = component_keepouts()
+    keepouts, switches, edge_keepouts, mcu_right_x, centre_mounts, post_keepouts = component_keepouts()
+    mounts = CORNER_MOUNTS + centre_mounts
     centre_x = sorted({x for x, _ in switches})[6]
     usb_right = USB_X + USB_HALF_WIDTH
     # Raise the left rear edge to the centre vertical rib. Extend the
@@ -296,8 +385,19 @@ def build():
         assert sum(rib.common(r).Volume for r in long_ribs[1:]) > 0.01
     assert upper_vertical.common(long_ribs[1]).Volume > 0.01
     assert upper_vertical.common(shell_blank.cut(cavity_shape)).Volume > 0.01
-    braces = supports + long_ribs + grid
-    reinforcement = feature(doc, "Reinforcements", "End supports and orthogonal grid ribs",
+    # The central 3.9 mm necks pass through the existing 4.4 mm Main PCB
+    # holes. Larger bases remain below the Main PCB and capture M2 nuts.
+    posts = []
+    for x,y in centre_mounts:
+        post = cylinder(x,y,CENTRE_BASE_DIAMETER/2,FLOOR-0.2,CENTRE_BASE_TOP).fuse(
+            cylinder(x,y,CENTRE_POST_DIAMETER/2,CENTRE_BASE_TOP-0.2,SUPPORT_Z)).removeSplitter()
+        for x0,x1,y0,y1 in post_keepouts:
+            env = box(x0,x1,y0,y1,COMPONENT_REFERENCE_Z-FULL_ENVELOPE_DEPTH,COMPONENT_REFERENCE_Z)
+            if post.BoundBox.intersect(env.BoundBox):
+                assert post.common(env).Volume < 1e-5, f"Centre mount {x,y} / component overlap"
+        posts.append(post)
+    braces = supports + long_ribs + grid + posts
+    reinforcement = feature(doc, "Reinforcements", "End rails, grid ribs and central through-PCB posts",
                             braces[0].fuse(braces[1:]).removeSplitter())
     reinforced = doc.addObject("Part::MultiFuse", "ReinforcedShell")
     reinforced.Label = "Tray before holes"
@@ -318,27 +418,34 @@ def build():
     access_clearance = min(rib.distToShape(opening)[0] for rib in grid for opening in cuts)
     assert access_clearance > 0.5
     print(f"Grid ribs to access cutouts: {access_clearance:.2f} mm minimum")
-    for x in CORNER_HOLES:
-        for y in HOLE_ROWS:
-            cuts.append(hex_pocket(x, y, FLOAT_X).fuse(
-                clearance_hole(x, y, FLOAT_X, NUT_DEPTH - 0.1, SUPPORT_Z + 0.2)))
+    for x,y in mounts:
+        travel = FLOAT_X if (x,y) in CORNER_MOUNTS else 0.0
+        cuts.append(hex_pocket(x, y, travel).fuse(
+            clearance_hole(x, y, travel, NUT_DEPTH - 0.1, SUPPORT_Z + 0.2)))
     access = feature(doc, "TrayCutouts", "M2 nut pockets, screw holes and access",
                      Part.makeCompound(cuts))
     tray = cut_feature(doc, "Tray", "Tray (print 1)", reinforced, access)
 
-    # Export one symmetric clamp. Two placements show it in the assembly.
-    strip = feature(doc, "ClampBlank", "Clamp blank",
-                    rounded_prism(2.5 - CLAMP_WIDTH / 2, 2.5 + CLAMP_WIDTH / 2,
-                                  0.45, DEPTH - 0.45, 0, CLAMP_THICKNESS, 0.9))
-    clamp_holes = feature(doc, "ClampHoles", "Clamp M2 clearance",
-                          Part.makeCompound([clearance_hole(2.5, y, 0, -0.2, CLAMP_THICKNESS + 0.2)
-                                             for y in HOLE_ROWS]))
-    clamp = cut_feature(doc, "Clamp", "Common clamp (print 2)", strip, clamp_holes)
+    plate, plate_blank, plate_cuts = build_top_plate(doc, switches, mounts)
     doc.recompute()
+    # Export local plate at Z=0; show it nested in the tray in the assembly.
+    assembled_plate = plate.Shape.copy()
+    assembled_plate.translate(V(0,0,SUPPORT_Z))
+    assert tray.Shape.common(assembled_plate).Volume < 1e-5, "Plate/tray interference"
+    for x,y in mounts:
+        screw = cylinder(x,y,1.0,0.1,PLATE_TOP_Z+0.2)
+        assert tray.Shape.common(screw).Volume < 1e-5, "Tray screw path blocked"
+        assert assembled_plate.common(screw).Volume < 1e-5, "Plate screw path blocked"
+    # The two centre posts must directly support the plate underside.
+    for (x,y), post in zip(centre_mounts, posts):
+        assert abs(post.BoundBox.ZMax-SUPPORT_Z)<1e-7
+        ring = cylinder(x,y,CENTRE_POST_DIAMETER/2,SUPPORT_Z,SUPPORT_Z+0.1).cut(
+            cylinder(x,y,SCREW_CLEARANCE_DIAMETER/2,SUPPORT_Z,SUPPORT_Z+0.1))
+        assert assembled_plate.common(ring).Volume > 0.1, "No centre plate bearing area"
     # The original 5 mm lower envelope leaves 0.5 mm above the flat floor.
     # Raised ribs are allowed within that envelope only outside the projected
     # keepouts. Actual component stack heights still require physical checks.
-    assert SUPPORT_Z - 5.0 - FLOOR >= 0.49
+    assert COMPONENT_REFERENCE_Z - 5.0 - FLOOR >= 0.49
     # The grid is checked above. Verify the edge ribs independently, which
     # avoids performing hundreds of booleans on the entire finished tray.
     for i, r in enumerate(long_ribs):
@@ -348,30 +455,24 @@ def build():
         reservations = (edge_keepouts if i else
                         [(*rect, FULL_ENVELOPE_DEPTH) for rect in keepouts])
         for x0,x1,y0,y1,depth in reservations:
-            z0 = SUPPORT_Z-depth
+            z0 = COMPONENT_REFERENCE_Z-depth
             if bb.ZMax <= z0:
                 continue
             if min(bb.XMax,x1)-max(bb.XMin,x0)>1e-7 and min(bb.YMax,y1)-max(bb.YMin,y0)>1e-7:
-                envelope = box(x0,x1,y0,y1,z0,SUPPORT_Z)
+                envelope = box(x0,x1,y0,y1,z0,COMPONENT_REFERENCE_Z)
                 assert r.common(envelope).Volume < 0.0001, f"Edge rib {i} / component overlap: {(x0,x1,y0,y1,depth)}"
-    for x in CORNER_HOLES:
-        for y in HOLE_ROWS:
-            screw = cylinder(x, y, 1.0, 0.1, SUPPORT_Z)
-            assert tray.Shape.common(screw).Volume < 0.0001
     export_part(tray, "universalstar33_tray")
-    export_part(clamp, "universalstar33_clamp")
-
-    for name, x in (("LeftClamp", 0), ("RightClamp", WIDTH - 5)):
-        link = doc.addObject("App::Link", name)
-        link.setLink(clamp)
-        link.LinkPlacement = App.Placement(V(x, 0, top_z), App.Rotation())
-        link.Visibility = True
+    export_part(plate, "universalstar33_top_plate")
+    link = doc.addObject("App::Link", "InstalledTopPlate")
+    link.setLink(plate)
+    link.LinkPlacement = App.Placement(V(0,0,SUPPORT_Z), App.Rotation())
+    link.Visibility = True
     for obj in (blank, cavity, shell, reinforcement, reinforced, access,
-                strip, clamp_holes, clamp):
+                plate_blank, plate_cuts, plate):
         obj.Visibility = False
     if App.GuiUp:
         tray.ViewObject.ShapeColor = (0.18, 0.18, 0.19)
-        clamp.ViewObject.ShapeColor = (0.36, 0.36, 0.38)
+        plate.ViewObject.ShapeColor = (0.36, 0.36, 0.38)
         Gui.activeDocument().activeView().viewAxonometric()
         Gui.activeDocument().activeView().fitAll()
     doc.recompute()
